@@ -1,4 +1,3 @@
-
 SYSTEM_PROMPT = (
     "Eres un asistente virtual util y preciso.\n\n"
     "Tienes acceso a dos herramientas:\n"

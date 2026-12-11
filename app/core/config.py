@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     azure_oai_key:str
     azure_oai_deployment:str
     azure_oai_embedding_deployment:str
+    azure_oai_account_name:str
     #azure opensearch
     azure_search_endpoint:str
     azure_search_key:str
@@ -21,6 +22,9 @@ class Settings(BaseSettings):
     #azure blob storage
     azure_storage_connection_string:str
     azure_storage_container:str
+    #azure
+    azure_subscription_id:str
+    azure_resource_group:str
     #ubicacion de los archivos de palabras bloqueadas
     blocked_words_file: Path = BASE_DIR / "blocked_words.txt"
     model_config = SettingsConfigDict(env_file=BASE_DIR / ".env", extra="ignore")

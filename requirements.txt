@@ -9,3 +9,10 @@ sqlalchemy[asyncio]>=2.0.0
 aioodbc>=0.4.0
 pyodbc>=5.0.0
 azure-storage-blob>=12.31.1
+tzdata>=2024.1
+azure-ai-projects>=1.0.0b1
+azure-mgmt-cognitiveservices==13.6.0
+azure-identity>=1.17.0,<2.0.0
+pypdf>=5.0.0
+tiktoken>=0.7.0
+azure-search-documents>=11.5.0

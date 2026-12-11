@@ -12,8 +12,8 @@ def get_list_messages_by_conversation(conversation_id: str):
 
         cursor = conn.cursor()
         cursor.execute("""
-            SELECT 'msg-'+CAST(M_SEQ AS VARCHAR(20)) AS id,
-            'chat-'+CAST(M_CONVERSATION_ID AS VARCHAR(20)) AS conversationId,
+            SELECT M_SEQ AS id,
+            M_CONVERSATION_ID AS conversationId,
             M_ROLE role, M_CONTENT content,M_CREATED_AT timestamp,M_MODEL_USED modelUsed,
             M_STATUS status, M_FEEDBACK feedback,M_INTERACTIVE_TYPE interactiveType,
             M_CLAIM_DETAILS claimDetails,M_SOURCES sources 

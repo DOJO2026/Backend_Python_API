@@ -1,13 +1,19 @@
 import json
+from operator import index
+from random import sample
+import re
 import requests
+import io
 import pyodbc
-from fastapi import APIRouter, FastAPI, HTTPException
-from typing import List
+from fastapi import APIRouter, FastAPI, HTTPException, Path
+from typing import List, Optional
 from app.core.config import settings
 from app.db.get_conversations import get_list_conversations
+from app.db.get_conversation import get_conversation
 from app.db.get_messages import get_list_messages_by_conversation
 from app.db.save_chat_transaction import save_chat_transaction
-from app.schemas.chat import ChatRequest, ChatMessage, RepositoryDocItem
+from app.schemas.chat import AssistantMessage, ChatRequest, ChatMessage, ModelCard, RepositoryDocItem, UserMessage
+from app.services.metadata import UI_METADATA
 from app.services.response import response
 from app.services.llm import get_chat_with_tools, get_chat
 from app.services import prompts
@@ -15,6 +21,14 @@ from app.services.human_review import PENDING_CONFIRMATIONS, TOOLS_REQUIRING_CON
 from app.services.guardrail import reload_guardrail, BLOCKED_PATTERNS, check_trip_wire, GUARDRAIL_MESSAGE
 from app.services.tools import TOOLS_DEFINITION, ejecutar_tool
 from azure.storage.blob import BlobServiceClient
+from azure.identity import DefaultAzureCredential
+from azure.mgmt.cognitiveservices import CognitiveServicesManagementClient
+from azure.search.documents import SearchClient
+from azure.core.credentials import AzureKeyCredential
+from azure.search.documents.indexes import SearchIndexClient
+from app.core.config import settings
+from pypdf import PdfReader
+import tiktoken
 
 router = APIRouter()
 
@@ -79,28 +93,143 @@ def get_internal_sources():
         raise HTTPException(status_code=500, detail=str(ex))
 
 
-@router.post("/api/v1/chat/messages", response_model=ChatMessage, response_model_by_alias=True)
-def chat(req: ChatRequest):
-    model = req.model_id or settings.azure_oai_deployment
-    req.model_id=model
-    user_message = req
-    conv_id = req.conversation_id
+@router.get("/api/v1/fuentes/citas/{file_name:path}")
+def get_source_detail(
+    file_name: str = Path(..., description="Nombre o ruta del archivo en Blob Storage")
+):
+    try:
+        enc = tiktoken.get_encoding("cl100k_base")
+        service = BlobServiceClient.from_connection_string(
+            settings.azure_storage_connection_string
+        )
+        blob_client = service.get_container_client(
+            settings.azure_storage_container
+        ).get_blob_client(file_name)
 
-    try:  
+        if not blob_client.exists():
+            raise HTTPException(
+                status_code=404,
+                detail=f"No se encontró el documento '{file_name}' en Blob Storage.",
+            )
+
+        props = blob_client.get_blob_properties()
+        metadata = props.metadata or {}
+
+        # Total de páginas
+        total_pages = metadata.get("totalPages") or metadata.get("totalDocumentPages")
+        if total_pages is None:
+            pdf_bytes = blob_client.download_blob().readall()
+            total_pages = len(PdfReader(io.BytesIO(pdf_bytes)).pages)
+        total_pages = int(total_pages)
+
+        # Buscar sin $filter en 'title' y filtrar en Python
+        safe_query = file_name.replace('"', '\\"')
+        search = SearchClient(
+            endpoint=settings.azure_search_endpoint,
+            index_name=settings.azure_search_index,
+            credential=AzureKeyCredential(settings.azure_search_key),
+        )
+
+        results = search.search(
+            search_text=f'"{safe_query}"',
+            select=["chunk_id", "parent_id", "chunk", "title"],
+            top=1000,
+        )
+
+        chunks = [
+            c
+            for c in results
+            if (c.get("title") == file_name)
+            or (file_name in (c.get("title") or ""))
+            or (file_name in (c.get("parent_id") or ""))
+        ]
+        chunks.sort(key=_chunk_sort_key)
+
+        category = metadata.get("category", "General")
+        embedding_model = metadata.get(
+            "embeddingModel", settings.azure_oai_embedding_deployment
+        )
+
+        # Síntesis a partir de los chunks del documento
+        all_contents = [(c.get("chunk") or "").strip() for c in chunks if (c.get("chunk") or "").strip()]
+        total_tokens = sum(len(enc.encode(text)) for text in all_contents)
+
+        first_chunk = chunks[0] if chunks else {}
+        first_chunk_id = first_chunk.get("chunk_id")
+        first_text = all_contents[0] if all_contents else ""
+
+        # Contexto sintetizado (primeros bloques unidos, acotado para no devolver un texto gigante)
+        synthesized_context = "\n\n".join(all_contents[:3])[:2000] if all_contents else None
+        snippet = first_text[:300] if first_text else None
+
+        citation = {
+            "id": first_chunk_id or f"{file_name}-summary",
+            "title": first_chunk.get("title") or file_name,
+            "page": None,
+            "category": category,
+            "confidence": None,
+            "chunkId": first_chunk_id,
+            "cosineSimilarity": None,
+            "tokensCount": total_tokens,
+            "embeddingModel": embedding_model,
+            "totalDocumentPages": total_pages,
+            "snippet": snippet,
+            "surroundingContext": synthesized_context,
+        }
+
+        return {
+            "success": True,
+            "data": citation,
+        }
+
+    except HTTPException:
+        raise
+    except Exception as ex:
+        raise HTTPException(status_code=500, detail=str(ex))
+    
+    
+def _chunk_sort_key(doc: dict):
+    chunk_id = doc.get("chunk_id") or ""
+    match = re.search(r"(\d+)$", chunk_id)
+    return (int(match.group(1)) if match else float("inf"), chunk_id)
+    
+
+@router.post("/api/v1/chat/messages",response_model=ChatMessage, response_model_by_alias=True)
+def chat(req: ChatRequest):
+    #model = req.model_id or settings.azure_oai_deployment
+    model = settings.azure_oai_deployment
+    #req.model_id=model
+    user_message: UserMessage = UserMessage()
+    user_message.request = req
+    conv_id = user_message.request.conversation_id
+    assistant_message: AssistantMessage= AssistantMessage()
+    print("1")
+    try:
+        if conv_id is not None:
+            if conv_id<=0:
+                answer = "Petición inválida"
+                return response(conv_id, answer, model)
+            if get_conversation(conv_id) is None:
+                answer = f"No se encontró la conversación con ID: {conv_id}"
+                return response(conv_id, answer, model)
+            
+        print(f"conv_id={conv_id}, pendientes={list(PENDING_CONFIRMATIONS.keys())}")
        # --- Guardarraíl: corre ANTES de cualquier otra cosa ---
-        if check_trip_wire(user_message.content):
+        if check_trip_wire(req.content):
             PENDING_CONFIRMATIONS.pop(conv_id, None)
-            assistant_message =response(conv_id=conv_id, answer=GUARDRAIL_MESSAGE, model=model, blocked=True)
+            assistant_message.response =response(conv_id=conv_id, answer=GUARDRAIL_MESSAGE, model=model, blocked=True)
             save_chat_transaction(user_message, assistant_message)
-            return assistant_message
+            print("2")
+            return assistant_message.response
 
         # --- ¿Esta sesión tiene una tool esperando confirmación S/N? ---
         if conv_id in PENDING_CONFIRMATIONS:
             confirmado = parse_confirmation(req.content)
             pendiente = PENDING_CONFIRMATIONS[conv_id]
+            print("3")
 
             if confirmado is None:
-                assistant_message= response(
+                assistant_message.response= response(
                     conv_id,
                     f"No entendí tu respuesta. {pendiente['pregunta_confirmacion']}",
                     model,
@@ -108,15 +237,17 @@ def chat(req: ChatRequest):
                     herramientas=pendiente["herramientas_pendientes"]
                     
                 )
+                print("4")
                 save_chat_transaction(user_message, assistant_message)
-                return assistant_message
+                return assistant_message.response
 
             PENDING_CONFIRMATIONS.pop(conv_id)
             if not confirmado:
                 answer = "De acuerdo, no realicé esa búsqueda. ¿Hay algo más en lo que te pueda ayudar?"
-                assistant_message = response(conv_id, answer, model)
+                assistant_message.response = response(conv_id, answer, model)
                 save_chat_transaction(user_message, assistant_message)
-                return assistant_message
+                print("5")
+                return assistant_message.response
             
             # Confirmado -> ahora sí ejecutamos las tool_calls pendientes
             messages = pendiente["messages"]
@@ -124,8 +255,7 @@ def chat(req: ChatRequest):
             herramientas_usadas: List[str] = pendiente["herramientas_pendientes"]
             for tool_call in pendiente["tool_calls"]:
                 argumentos = json.loads(tool_call.function.arguments)
-                resultado_json = ejecutar_tool(
-                    tool_call.function.name, argumentos)
+                resultado_json, _ = ejecutar_tool(tool_call.function.name, argumentos)
                 resultado_dict = json.loads(resultado_json)
 
                 if "fuentes" in resultado_dict:
@@ -133,6 +263,7 @@ def chat(req: ChatRequest):
                 elif "fuente" in resultado_dict:
                     fuentes_usadas.append(resultado_dict["fuente"])
 
+                print("6")
                 messages.append(
                     {
                         "role": "tool",
@@ -141,22 +272,30 @@ def chat(req: ChatRequest):
                     }
                 )
                 
-            response_message, _ = get_chat(model, req.temperature, messages)
+            print("7")
+            response_message, tokens = get_chat(model, req.temperature, messages)
+            user_message.tokens+=tokens["prompt_tokens"]
+            assistant_message.tokens+=tokens["completion_tokens"]
             answer = response_message.content
-            assistant_message= response(
-                conv_id, answer, model,
-                fuentes=fuentes_usadas, herramientas=herramientas_usadas,
+            assistant_message.response= response(
+                 conv_id, answer, model,
+                 fuentes=fuentes_usadas, herramientas=herramientas_usadas
             )
+            print("8")
             save_chat_transaction(user_message, assistant_message)
-            return assistant_message
+            return assistant_message.response
 
         # --- Flujo normal: no hay nada pendiente para esta sesión ---
+        print("9")
         messages = [{"role": "system", "content": prompts.SYSTEM_PROMPT}]
         messages.append({"role": "user", "content": req.content})
-        response_message, _ = get_chat_with_tools(model, req.temperature, messages, TOOLS_DEFINITION)
+        response_message, tokens = get_chat_with_tools(model, req.temperature, messages, TOOLS_DEFINITION)
+        user_message.tokens+=tokens["prompt_tokens"]
+        assistant_message.tokens+=tokens["completion_tokens"]
         fuentes_usadas: List[str] = []
         herramientas_usadas: List[str] = []
-
+        print("10")
+        print("10. response_message:", str(response_message))
         if response_message.tool_calls:
             nombres_tools = [
                 tc.function.name for tc in response_message.tool_calls]
@@ -165,7 +304,7 @@ def chat(req: ChatRequest):
                 # IMPORTANTE: Usamos .model_dump() para guardarlo como diccionario plano
                 messages.append(
                     response_message.model_dump(exclude_unset=True))
-
+                print("11")
                 primer_call = response_message.tool_calls[0]
                 primer_arg = json.loads(primer_call.function.arguments)
                 consulta = primer_arg.get("query", req.content)
@@ -173,14 +312,16 @@ def chat(req: ChatRequest):
                     f'Para responder eso necesito consultar una fuente externa '
                     f'("{consulta}"). ¿Deseas que la consulte? Responde S/N.'
                 )
-
-                assistant_message= response(
+                
+                print("12")
+                assistant_message.response= response(
                                     conv_id=conv_id,
                                     answer=pregunta_confirmacion,
                                     model=model,
                                     herramientas=nombres_tools,
-                                    confirmacion=True,
+                                    confirmacion=True
                                 )
+                print("13")
                 conv_id=save_chat_transaction(user_message, assistant_message)
                 PENDING_CONFIRMATIONS[conv_id] = {
                     "messages": messages,
@@ -189,19 +330,22 @@ def chat(req: ChatRequest):
                     "pregunta_original": req.content,
                     "pregunta_confirmacion": pregunta_confirmacion,
                 }
-                
-                return assistant_message
+                if not assistant_message.response.conversation_id: assistant_message.response.conversation_id= conv_id
+                return assistant_message.response
+            
 
+            print("14")
             # docs internos
             messages.append(response_message.model_dump(exclude_unset=True))
             for tool_call in response_message.tool_calls:
                 nombre_tool = tool_call.function.name
                 argumentos = json.loads(tool_call.function.arguments)
                 herramientas_usadas.append(nombre_tool)
-
-                resultado_json = ejecutar_tool(nombre_tool, argumentos)
+                resultado_json, tokens = ejecutar_tool(nombre_tool, argumentos)
+                user_message.tokens+=tokens["prompt_tokens"]
                 resultado_dict = json.loads(resultado_json)
 
+                print("15")
                 if "fuentes" in resultado_dict:
                     fuentes_usadas.extend(resultado_dict["fuentes"])
                 elif "fuente" in resultado_dict:
@@ -215,17 +359,25 @@ def chat(req: ChatRequest):
                     }
                 )
 
-            final_response, _ = get_chat(model, req.temperature, messages)
-            answer = final_response.content
+            final_response, tokens = get_chat(model, req.temperature, messages)
+            user_message.tokens+=tokens["prompt_tokens"]
+            assistant_message.tokens+=tokens["completion_tokens"]
+
+            answer = final_response.content or ""
+            
         else:
             answer = response_message.content
         
-        assistant_message = response(
+        assistant_message.response = response(
             conv_id,answer, model,
             fuentes=fuentes_usadas, herramientas=herramientas_usadas,
         )
-        save_chat_transaction(user_message, assistant_message)
-        return assistant_message
+        conv_id=save_chat_transaction(user_message, assistant_message)
+        print("17")
+        if not assistant_message.response.conversation_id:  
+                            assistant_message.response.conversation_id= conv_id
+        return assistant_message.response
+    
     except pyodbc.Error as db_ex:
         raise HTTPException(
             status_code=503, detail=f'Error en base de datos: {str(db_ex)}')
@@ -239,9 +391,9 @@ def chat(req: ChatRequest):
 @router.get("/api/v1/chat/conversations")
 def get_conversations(archived: bool | None = None,
                        category: str | None = None,
-                       title: str | None = None):
+                       search: str | None = None):
     try:
-        return get_list_conversations(archived, category, title)
+        return get_list_conversations(archived, category, search)
     except pyodbc.Error as db_ex:
         raise HTTPException(
                 status_code=503, detail=f'Error en base de datos: {str(db_ex)}')
@@ -257,3 +409,56 @@ def get_messages_by_conversation(id: str):
                     status_code=503, detail=f'Error en base de datos: {str(db_ex)}')
     except Exception as ex:
         raise HTTPException(status_code=500, detail=str(ex))
+    
+    
+@router.get("/api/v1/estados/modelos")
+def get_models():
+    try:
+        subscription_id = settings.azure_subscription_id
+        resource_group_name = settings.azure_resource_group
+        account_name = settings.azure_oai_account_name
+
+        credential = DefaultAzureCredential()
+        client = CognitiveServicesManagementClient(credential,subscription_id)
+
+        deployments = list(
+            client.deployments.list(
+                resource_group_name=resource_group_name,
+                account_name=account_name
+            )
+        )
+        
+        response: list[ModelCard] = []
+        for deployment in deployments:
+            deployment_name = deployment.name
+            props=deployment.properties
+            model_info=getattr(props, 'model', None) if props else None
+            model_name=getattr(model_info,'name',None) if model_info else None
+            model_version=getattr(model_info,'version',None) if model_info else None
+            provisioning_state=getattr(props,'provisioning_state',None) if props else None
+
+            meta= UI_METADATA.get(deployment_name) or UI_METADATA.get(model_name) or {}
+            response.append(
+                ModelCard(
+                    id=deployment_name,
+                    name=meta.get("name", model_name or deployment_name),
+                    model_name=model_name or deployment_name,
+                    version=str(model_version) if model_version else None,
+                    status= str(provisioning_state) if provisioning_state else None,
+                    tagline=meta.get(
+                        "tagline",
+                        f"Implementación {deployment_name} ({model_name}).",
+                    ),
+                    context_window=meta.get("contextWindow", "No especificado"),
+                    badge=meta.get("badge", "Disponible"),
+                    badge_color=meta.get("badgeColor", "text-slate-400 bg-slate-500/10 border-slate-500/20"),
+                    is_recommended=meta.get("isRecommended", False)
+                )
+            )
+            
+        return response
+            
+    except Exception as ex:
+        raise HTTPException(status_code=500, detail=str(ex))
+    
+    

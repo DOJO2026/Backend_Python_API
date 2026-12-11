@@ -8,12 +8,16 @@ client = AzureOpenAI(
     api_version="2024-05-01-preview",
 )
 
-def get_embedding(text: str) -> List[float]:
+def get_embedding(text: str):
     """Convierte texto en 'coordenadas' con ada-002."""
     response = client.embeddings.create(
         model=settings.azure_oai_embedding_deployment, input=text
     )
-    return response.data[0].embedding
+    tokens={
+            "prompt_tokens": getattr(response.usage, "prompt_tokens", 0) or 0,
+            "completion_tokens": getattr(response.usage, "completion_tokens", 0) or 0,
+        }
+    return response.data[0].embedding, tokens 
 
 
 def get_chat(model: str, temperature: float, messages: List[dict]):
@@ -24,7 +28,11 @@ def get_chat(model: str, temperature: float, messages: List[dict]):
         max_tokens=1000, 
         messages=messages
     )
-    return response.choices[0].message, response.usage
+    tokens={
+                "prompt_tokens": getattr(response.usage, "prompt_tokens", 0) or 0,
+                "completion_tokens": getattr(response.usage, "completion_tokens", 0) or 0,
+            }
+    return response.choices[0].message, tokens
 
 
 def get_chat_with_tools(model: str, temperature: float, messages: List[dict], tools: List[dict]):
@@ -37,4 +45,8 @@ def get_chat_with_tools(model: str, temperature: float, messages: List[dict], to
         tools=tools,
         tool_choice="auto",
     )
-    return response.choices[0].message, response.usage
+    tokens={
+        "prompt_tokens": getattr(response.usage, "prompt_tokens", 0) or 0,
+        "completion_tokens": getattr(response.usage, "completion_tokens", 0) or 0,
+    }
+    return response.choices[0].message, tokens

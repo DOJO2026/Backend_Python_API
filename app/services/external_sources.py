@@ -1,6 +1,6 @@
 import requests
 
-def search_general_knowledge(query: str) -> dict:
+def search_general_knowledge(query: str) -> tuple[dict,dict]:
     headers = {"User-Agent": "ProyectoDojoRAG/1.0 (proyecto de aprendizaje)"}
     try:
         search_url = "https://es.wikipedia.org/w/api.php"
@@ -17,7 +17,10 @@ def search_general_knowledge(query: str) -> dict:
         titles = data[1]
 
         if not titles:
-            return {"encontrado": False, "contenido": "No se encontro informacion en Wikipedia sobre este tema."}
+            return {"encontrado": False, "contenido": "No se encontro informacion en Wikipedia sobre este tema."}, {
+            "prompt_tokens": 0,
+            "completion_tokens":  0,
+        }
 
         title = titles[0]
 
@@ -33,7 +36,13 @@ def search_general_knowledge(query: str) -> dict:
             "encontrado": True,
             "contenido": extract,
             "fuente": page_url or f"https://es.wikipedia.org/wiki/{title}",
+        },{
+            "prompt_tokens": 0,
+            "completion_tokens":  0,
         }
 
     except Exception as ex:
-        return {"encontrado": False, "contenido": f"Error al consultar Wikipedia: {ex}"}
+        return {"encontrado": False, "contenido": f"Error al consultar Wikipedia: {ex}"}, {
+            "prompt_tokens": 0,
+            "completion_tokens":  0,
+        }

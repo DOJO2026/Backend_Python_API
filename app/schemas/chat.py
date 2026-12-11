@@ -1,5 +1,5 @@
 from pydantic import BaseModel, ConfigDict, Field
-from typing import Literal, Optional,List
+from typing import Dict, Literal, Optional,List
 
 class _Base(BaseModel):
     # Permite construir con nombres snake_case (conversation_id=...) y
@@ -38,7 +38,7 @@ class ClaimDetails(_Base):
     policy_number: Optional[str] = Field(None, alias="policyNumber")
     
 class ChatMessage(_Base):
-    conversation_id: Optional[str] = Field(None, alias="conversationId")
+    conversation_id: Optional[int] = Field(None, alias="conversationId")
     role: Literal["user", "assistant"]
     content: str
     timestamp: str
@@ -61,13 +61,21 @@ class ChatMessage(_Base):
     tools_used: Optional[List[str]] = Field(None, alias="toolsUsed")
 
 class ChatRequest(_Base):
-    conversation_id: Optional[str] = Field(None, alias="conversationId")
+    conversation_id: Optional[int] = Field(default=None, alias="conversationId")
     content: str
-    model_id: Optional[str] = Field(None, alias="modelId")
+    #model_id: Optional[str] = Field(None, alias="modelId")
     temperature: float = Field(0.5)
     reasoning_depth: str = Field("standard", alias="reasoningDepth")
     stream: bool = True
     attached_docs: Optional[List[str]] = Field(None, alias="attachedDocs")
+    
+class UserMessage:
+    request: ChatRequest
+    tokens: int=0
+    
+class AssistantMessage:
+    response: ChatMessage
+    tokens: int=0
     
 class RepositoryDocItem(_Base):
     id: str
@@ -83,12 +91,33 @@ class RagCitation(_Base):
   id: str
   title: str
   page: Optional[int]=None
-  snippet: Optional[str]=None
+  snippet: str=Field("El copiloto DOJO AI analiza las necesidades del negocio en tiempo real.",alias="snippet")
   confidence: Optional[int]=None
   category: Optional[str]=None
   chunk_id: Optional[str]=Field(None,alias="chunkId")
   cosine_similarity: Optional[int]=Field(None,alias="cosineSimilarity")
-  tokens_count: Optional[int]=Field(0,alias="tokensCount")
+  tokens_count: int=Field(0,alias="tokensCount")
   embedding_model: str=Field(...,alias="embeddingModel")
   total_document_pages: Optional[int]=Field(None,alias="totalDocumentPages")
+  surrounding_context: str=Field(
+    """
+        El copiloto DOJO AI monitorea y procesa continuamente la información del negocio, 
+        identificando patrones, evaluando indicadores clave y detectando oportunidades o 
+        necesidades operativas en tiempo real. Esto le permite ofrecer recomendaciones contextualizadas 
+        y apoyar la toma de decisiones estratégicas de manera oportuna.
+    """
+      ,alias="surroundingContext")
+  
+
+class ModelCard(_Base):
+    id: str
+    name: str
+    model_name: str=Field(..., alias="modelName")
+    version: Optional[str] = None
+    status: Optional[str] = None
+    tagline: str
+    context_window: str=Field(..., alias="contextWindow")
+    badge: str
+    badge_color: str=Field(..., alias="badgeColor")
+    is_recommended: bool=Field(...,alias="isRecommended")
 
