@@ -92,10 +92,10 @@ class RagCitation(_Base):
   title: str
   page: Optional[int]=None
   snippet: str=Field("El copiloto DOJO AI analiza las necesidades del negocio en tiempo real.",alias="snippet")
-  confidence: Optional[int]=None
+  confidence: Optional[float]=None
   category: Optional[str]=None
   chunk_id: Optional[str]=Field(None,alias="chunkId")
-  cosine_similarity: Optional[int]=Field(None,alias="cosineSimilarity")
+  cosine_similarity: Optional[float]=Field(None,alias="cosineSimilarity")
   tokens_count: int=Field(0,alias="tokensCount")
   embedding_model: str=Field(...,alias="embeddingModel")
   total_document_pages: Optional[int]=Field(None,alias="totalDocumentPages")
@@ -107,7 +107,36 @@ class RagCitation(_Base):
         y apoyar la toma de decisiones estratégicas de manera oportuna.
     """
       ,alias="surroundingContext")
+
+class UserProfile(_Base):
+    id: Optional[int]=Field(None,alias="id")
+    name: str
+    last_name: str=Field(...,alias="lastName")
+    dni: str
+    role: str
+    email: str
+    department: str
+    avatar_initials: Optional[str]=Field(None,alias="avatarInitials")
+    avatar_url: Optional[str]=Field(None,alias="avatarUrl")
+    status: str=Field("active",alias="status")
+    tokens_quota: int=Field(...,alias="tokensQuota")
+    quota_percent: Optional[float]=Field(None,alias="quotaPercent")
+    permissions: list[str]=Field(["infra:read"],alias="permissions")
+    preferences: Dict=Field({}, alias="preferences")
   
+class UserProfileDto(_Base):
+    full_name:str=Field(...,alias="name")
+    role: str
+    email: str
+    department: str
+    avatar_initials: Optional[str]=Field(None,alias="avatarInitials")
+    avatar_url: Optional[str]=Field(None,alias="avatarUrl")
+    status: str
+    tokens_used: int=Field(...,alias="tokensUsed")
+    tokens_quota: int=Field(...,alias="tokensQuota")
+    quota_percent: Optional[float]=Field(None,alias="quotaPercent")
+    permissions: list[str]=Field(["infra:read"],alias="permissions")
+    preferences: Dict=Field({}, alias="preferences")     
 
 class ModelCard(_Base):
     id: str

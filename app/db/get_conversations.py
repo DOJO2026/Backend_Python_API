@@ -56,7 +56,8 @@ def get_list_conversations(archived: bool | None = None,
 
         columns = [col[0] for col in cursor.description]
         return [dict(zip(columns, row)) for row in cursor.fetchall()]
-
+    except pyodbc.Error as db_ex:
+            return []
     finally:
         if cursor:
             cursor.close()

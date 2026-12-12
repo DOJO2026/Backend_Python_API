@@ -12,7 +12,10 @@ from app.db.get_conversations import get_list_conversations
 from app.db.get_conversation import get_conversation
 from app.db.get_messages import get_list_messages_by_conversation
 from app.db.save_chat_transaction import save_chat_transaction
-from app.schemas.chat import AssistantMessage, ChatRequest, ChatMessage, ModelCard, RepositoryDocItem, UserMessage
+from app.db.save_user import save_user
+from app.db.get_list_users import get_list_users
+from app.db.get_user_profile import get_user_profile
+from app.schemas.chat import AssistantMessage, ChatRequest, ChatMessage, ModelCard, RepositoryDocItem, UserMessage, UserProfile
 from app.services.metadata import UI_METADATA
 from app.services.response import response
 from app.services.llm import get_chat_with_tools, get_chat
@@ -25,7 +28,6 @@ from azure.identity import DefaultAzureCredential
 from azure.mgmt.cognitiveservices import CognitiveServicesManagementClient
 from azure.search.documents import SearchClient
 from azure.core.credentials import AzureKeyCredential
-from azure.search.documents.indexes import SearchIndexClient
 from app.core.config import settings
 from pypdf import PdfReader
 import tiktoken
@@ -165,7 +167,7 @@ def get_source_detail(
         citation = {
             "id": first_chunk_id or f"{file_name}-summary",
             "title": first_chunk.get("title") or file_name,
-            "page": None,
+            "page": first_chunk.get("page") or None,
             "category": category,
             "confidence": None,
             "chunkId": first_chunk_id,
@@ -411,6 +413,41 @@ def get_messages_by_conversation(id: str):
         raise HTTPException(status_code=500, detail=str(ex))
     
     
+@router.post("/api/v1/usuario")
+def save_data_user(req: UserProfile):
+    try:
+        save_user(req)
+        message = "Usuario actualizado correctamente." if req.id else "Usuario creado correctamente."
+        return {"success": True, "message": message}
+        
+    except pyodbc.Error as db_ex:
+        raise HTTPException(status_code=503, detail=f'Error en base de datos: {str(db_ex)}')
+    except Exception as ex:
+        raise HTTPException(status_code=500, detail=f'Ocurrió un error: {str(ex)}')
+
+@router.get("/api/v1/list/usuarios")
+def get_list_data_users():
+    try:
+        return get_list_users()
+    except pyodbc.Error as db_ex:
+        raise HTTPException(
+                        status_code=503, detail=f'Error en base de datos: {str(db_ex)}')
+    except Exception as ex:
+        raise HTTPException(status_code=500, detail=str(ex))
+  
+@router.get("/api/v1/estados/usuarios/{search}")
+def get_data_user_profile(
+    search: str = Path(..., description="Nombre o DNI")
+    ):
+    try:
+        return get_user_profile(search)
+    except pyodbc.Error as db_ex:
+        raise HTTPException(
+                        status_code=503, detail=f'Error en base de datos: {str(db_ex)}')
+    except Exception as ex:
+        raise HTTPException(status_code=500, detail=str(ex))  
+ 
+        
 @router.get("/api/v1/estados/modelos")
 def get_models():
     try:
