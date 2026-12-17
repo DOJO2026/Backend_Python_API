@@ -1,6 +1,6 @@
+import json
 import pyodbc
 from app.db.get_db_connection import get_db_connection
-from app.schemas.chat import UserProfile
 
 
 def get_user_profile(search: str):
@@ -52,7 +52,12 @@ def get_user_profile(search: str):
 
         columns = [col[0] for col in cursor.description]
         # return [dict(zip(columns, row)) for row in cursor.fetchall()]
-        return dict(zip(columns, row))
+        data=dict(zip(columns, row))
+        data["permissions"] = json.loads(data["permissions"]) if data["permissions"] else []
+        data["preferences"] = json.loads(data["preferences"]) if data["preferences"] else {}
+         
+        return data
+
     except pyodbc.Error as db_ex:
         raise db_ex
     finally:

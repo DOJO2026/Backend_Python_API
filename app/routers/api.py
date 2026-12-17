@@ -1,6 +1,4 @@
 import json
-from operator import index
-from random import sample
 import re
 import requests
 import io
@@ -11,11 +9,13 @@ from app.core.config import settings
 from app.db.get_conversations import get_list_conversations
 from app.db.get_conversation import get_conversation
 from app.db.get_messages import get_list_messages_by_conversation
+from app.db.get_user import get_user
 from app.db.save_chat_transaction import save_chat_transaction
 from app.db.save_user import save_user
 from app.db.get_list_users import get_list_users
 from app.db.get_user_profile import get_user_profile
-from app.schemas.chat import AssistantMessage, ChatRequest, ChatMessage, ModelCard, RepositoryDocItem, UserMessage, UserProfile
+from app.db.delete_user import delete_user
+from app.schemas.chat import AssistantMessage, ChatRequest, ChatMessage, ModelCard, RagCitation, RepositoryDocItem, UserMessage, UserProfile
 from app.services.metadata import UI_METADATA
 from app.services.response import response
 from app.services.llm import get_chat_with_tools, get_chat
@@ -163,25 +163,25 @@ def get_source_detail(
         # Contexto sintetizado (primeros bloques unidos, acotado para no devolver un texto gigante)
         synthesized_context = "\n\n".join(all_contents[:3])[:2000] if all_contents else None
         snippet = first_text[:300] if first_text else None
-
-        citation = {
-            "id": first_chunk_id or f"{file_name}-summary",
-            "title": first_chunk.get("title") or file_name,
-            "page": first_chunk.get("page") or None,
-            "category": category,
-            "confidence": None,
-            "chunkId": first_chunk_id,
-            "cosineSimilarity": None,
-            "tokensCount": total_tokens,
-            "embeddingModel": embedding_model,
-            "totalDocumentPages": total_pages,
-            "snippet": snippet,
-            "surroundingContext": synthesized_context,
-        }
+        
+        ragCitation = RagCitation(
+            id=first_chunk_id or f"{file_name}-summary",
+            title= first_chunk.get("title") or file_name,
+            page=first_chunk.get("page") or None,
+            snippet=snippet,
+            confidence=None,
+            category=category,
+            chunkId=first_chunk_id,
+            cosine_similarity=None,
+            tokens_count=total_tokens,
+            embedding_model=embedding_model,
+            total_document_pages=total_pages,
+            surrounding_context=synthesized_context
+        )
 
         return {
             "success": True,
-            "data": citation,
+            "data": ragCitation,
         }
 
     except HTTPException:
@@ -446,7 +446,21 @@ def get_data_user_profile(
                         status_code=503, detail=f'Error en base de datos: {str(db_ex)}')
     except Exception as ex:
         raise HTTPException(status_code=500, detail=str(ex))  
- 
+
+@router.delete("/api/v1/usuario/{id}")
+def cancel_user(id: int):
+    try:
+        if id <= 0:
+            return {"success": False, "message": "ID de usuario inválido."}
+        if get_user(id) is None:
+            return {"success": False, "message": f"Usuario con {id} no encontrado."}
+        delete_user(id)
+        return {"success": True, "message": "Usuario anulado con éxito."}
+        
+    except pyodbc.Error as db_ex:
+        raise HTTPException(status_code=503, detail=f'Error en base de datos: {str(db_ex)}')
+    except Exception as ex:
+        raise HTTPException(status_code=500, detail=f'Ocurrió un error: {str(ex)}') 
         
 @router.get("/api/v1/estados/modelos")
 def get_models():

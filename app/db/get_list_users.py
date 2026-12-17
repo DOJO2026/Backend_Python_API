@@ -21,7 +21,7 @@ def get_list_users():
                        UA_EMAIL email, 
                        UA_DEPARTMENT department,
                        UA_STATUS status
-                       FROM DBO.USER_ACCOUNT
+                       FROM DBO.USER_ACCOUNT WHERE UA_STATE = 'V'
                        """)
         columns = [col[0] for col in cursor.description]
         return [dict(zip(columns, row)) for row in cursor.fetchall()]

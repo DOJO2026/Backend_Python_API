@@ -1,10 +1,21 @@
 from pydantic import BaseModel, ConfigDict, Field
-from typing import Dict, Literal, Optional,List
+from typing import Dict, Literal, Optional,List,TypeVar,Generic
 
 class _Base(BaseModel):
     # Permite construir con nombres snake_case (conversation_id=...) y
     # serializar con alias camelCase (conversationId) hacia el frontend.
     model_config = ConfigDict(populate_by_name=True)
+    
+T= TypeVar("T")
+
+class ErrorDetail(_Base):
+    code: str
+    message: str
+
+class ApiResponse(_Base,Generic[T]):
+    success: bool= True
+    data: Optional[T]=None
+    error: Optional[ErrorDetail]=None    
 
 class ChatConversation(_Base):
     id: str
