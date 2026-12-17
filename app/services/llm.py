@@ -40,7 +40,7 @@ def get_chat_with_tools(model: str, temperature: float, messages: List[dict], to
     response = client.chat.completions.create(
         model=model,
         temperature=temperature,
-        max_tokens=1000,
+        max_completion_tokens=1000,
         messages=messages,
         tools=tools,
         tool_choice="auto",
