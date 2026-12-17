@@ -25,7 +25,7 @@ def get_chat(model: str, temperature: float, messages: List[dict]):
     response = client.chat.completions.create(
         model=model, 
         temperature=temperature, 
-        max_tokens=1000, 
+        max_completion_tokens=1000, 
         messages=messages
     )
     tokens={
